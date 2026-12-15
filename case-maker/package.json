@@ -1,0 +1,27 @@
+{
+  "name": "case-maker",
+  "version": "1.0.0",
+  "description": "3Dプリント用のケース・箱を作るブラウザツール（STL / 3MF 書き出し）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview",
+    "test": "vite-node test/core.test.ts"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "clipper2-js": "^1.2.4",
+    "earcut": "^3.2.4",
+    "fflate": "^0.8.4",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vite-node": "^6.0.0"
+  },
+  "private": true,
+  "type": "module"
+}
