@@ -1,12 +1,12 @@
 {
   "name": "case-maker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "3Dプリント用のケース・箱を作るブラウザツール（STL / 3MF 書き出し）",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "preview": "vite preview",
-    "test": "vite-node test/core.test.ts"
+    "test": "vite-node test/core.test.ts && vite-node test/shapes.test.ts"
   },
   "license": "ISC",
   "dependencies": {

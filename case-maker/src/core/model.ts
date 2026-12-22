@@ -14,14 +14,14 @@ export interface CaseDesign {
   Version: number; Name: string; Shape: string; Outline: Pt[];
   InnerW: number; InnerD: number; InnerH: number; Wall: number; Floor: number; Corner: number; Clearance: number;
   LidType: string; LidThick: number; LipHeight: number; LipThick: number; LidScrew: string; LidFastener: string;
-  BodyColor: number; LidColor: number; FeetRecess: boolean; MountTabs: boolean; DividersX: number; DividersY: number;
+  BodyColor: number; LidColor: number; QuickVent: boolean; QuickCable: boolean; FeetRecess: boolean; MountTabs: boolean; DividersX: number; DividersY: number;
   Holes: HoleItem[]; Texts: TextItem[]; Contents: ContentItem[]; Pockets: PocketItem[];
 }
 
 export function newDesign(): CaseDesign {
   return {
     Version: 1, Name: '新しいケース', Shape: 'rect', Outline: [], InnerW: 80, InnerD: 60, InnerH: 30, Wall: 2, Floor: 2, Corner: 4, Clearance: 0.2,
-    LidType: 'screw', LidThick: 2, LipHeight: 4, LipThick: 1.6, LidScrew: 'M3', LidFastener: 'tap', BodyColor: 1, LidColor: 1,
+    LidType: 'screw', LidThick: 2, LipHeight: 4, LipThick: 1.6, LidScrew: 'M3', LidFastener: 'tap', BodyColor: 1, LidColor: 1, QuickVent: false, QuickCable: false,
     FeetRecess: false, MountTabs: false, DividersX: 0, DividersY: 0, Holes: [], Texts: [], Contents: [], Pockets: [],
   };
 }
@@ -120,6 +120,23 @@ export const BuiltInParts: PartDef[] = [
   P({ Id: 'esp32-devkitc', Name: 'ESP32-DevKitC（38ピン）', W: 54.4, D: 27.9, TopHeight: 4, BottomHeight: 8.5, Color: '#222222', Connectors: [C('microUSB', 'microusb', 'left', 13.95, 1.5, 1)] }),
   P({ Id: 'esp32-devkitv1', Name: 'ESP32 DevKit V1（30ピン）', W: 51.5, D: 28.3, TopHeight: 4, BottomHeight: 8.5, Color: '#222222', Connectors: [C('microUSB', 'microusb', 'left', 14.15, 1.5, 1)] }),
   P({ Id: 'xiao', Name: 'Seeed XIAO シリーズ', W: 21, D: 17.8, TopHeight: 3.5, Color: '#333333', Connectors: [C('USB-C', 'usbc', 'left', 8.9, 1.6, 1.2)] }),
+  P({ Id: 'rpi-3aplus', Name: 'Raspberry Pi 3 Model A+', W: 65, D: 56, CornerR: 3, TopHeight: 15, BottomHeight: 2, Holes: [H(3.5, 3.5, 2.75), H(61.5, 3.5, 2.75), H(3.5, 52.5, 2.75), H(61.5, 52.5, 2.75)],
+    Connectors: [C('microUSB 電源', 'microusb', 'front', 10.6, 1.3, 1), C('HDMI', 'hdmi', 'front', 32, 3, 1), C('オーディオ', 'audio35', 'front', 53.5, 3, 0.5), C('USB', 'usba', 'right', 31.5, 4.5, 2.5), C('microSD', 'microsd', 'left', 28, -1.5, 2)] }),
+  P({ Id: 'arduino-uno-r4', Name: 'Arduino Uno R4 Minima / WiFi', W: 68.6, D: 53.3, TopHeight: 12, BottomHeight: 2, Screw: 'M3', Color: '#1B6CA8', Holes: [H(13.97, 2.54, 3.2), H(15.24, 50.8, 3.2), H(66.04, 7.62, 3.2), H(66.04, 35.56, 3.2)],
+    Connectors: [C('USB-C', 'usbc', 'left', 38.1, 1.7, 1.2), C('DCジャック', 'dcjack', 'left', 7.9, 5.5, 1.8)], Note: 'USB-C の位置は個体差があるので、手元の基板で確認してください' }),
+  P({ Id: 'arduino-mega', Name: 'Arduino Mega 2560 R3', W: 101.6, D: 53.3, TopHeight: 12, BottomHeight: 2, Screw: 'M3', Color: '#1B6CA8',
+    Holes: [H(13.97, 2.54, 3.2), H(15.24, 50.8, 3.2), H(66.04, 7.62, 3.2), H(66.04, 35.56, 3.2), H(90.17, 50.8, 3.2), H(96.52, 2.54, 3.2)],
+    Connectors: [C('USB-B', 'usbb', 'left', 38.1, 5.5, 6.2), C('DCジャック', 'dcjack', 'left', 7.9, 5.5, 1.8)] }),
+  P({ Id: 'arduino-nano-esp32', Name: 'Arduino Nano ESP32 / Nano Every（ピンヘッダ付き）', W: 45, D: 18, TopHeight: 4.5, BottomHeight: 8.5, Screw: 'M2', Color: '#1B6CA8', Connectors: [C('USB', 'usbc', 'left', 9, 1.7, 1)], Note: 'Nano Every は microUSB です（コネクタの種類を変えてください）' }),
+  P({ Id: 'pro-micro', Name: 'Pro Micro（ATmega32U4 / RP2040）', W: 33, D: 18, TopHeight: 4, BottomHeight: 8.5, Color: '#222222', Connectors: [C('USB', 'usbc', 'left', 9, 1.6, 1)], Note: 'microUSB 版はコネクタの種類を変えてください' }),
+  P({ Id: 'esp32-s3-devkitc', Name: 'ESP32-S3-DevKitC-1', W: 62.8, D: 25.4, TopHeight: 5, BottomHeight: 8.5, Color: '#222222', Connectors: [C('USB (UART)', 'microusb', 'left', 7.5, 1.5, 1), C('USB (ネイティブ)', 'microusb', 'left', 17.9, 1.5, 1)], Note: 'USB-C 版の互換基板はコネクタの種類を変えてください' }),
+  P({ Id: 'esp32-cam', Name: 'ESP32-CAM', W: 27, D: 40.5, TopHeight: 7, BottomHeight: 8.5, Color: '#222222', Note: 'カメラの窓は「穴」タブでフタに追加してください（USB なし）' }),
+  P({ Id: 'esp32-c3-supermini', Name: 'ESP32-C3 / S3 SuperMini', W: 23.5, D: 18, TopHeight: 3.5, BottomHeight: 0, Color: '#222222', Connectors: [C('USB-C', 'usbc', 'left', 9, 1.6, 1)] }),
+  P({ Id: 'rp2040-zero', Name: 'RP2040-Zero（Waveshare）', W: 23.5, D: 18, TopHeight: 3.5, BottomHeight: 0, Color: '#222222', Connectors: [C('USB-C', 'usbc', 'left', 9, 1.6, 1)] }),
+  P({ Id: 'd1-mini', Name: 'Wemos D1 mini（ESP8266 / ESP32）', W: 34.2, D: 25.6, TopHeight: 4, BottomHeight: 2.5, Color: '#1B6CA8', Connectors: [C('USB', 'microusb', 'left', 12.8, 1.5, 1)], Note: 'C3 mini など USB-C 版はコネクタの種類を変えてください' }),
+  P({ Id: 'microbit-v2', Name: 'BBC micro:bit V2', W: 51.6, D: 42, Thick: 1.6, TopHeight: 6, BottomHeight: 4, Screw: 'M3', Color: '#222222', Connectors: [C('microUSB', 'microusb', 'back', 19, -1.6, 0.5), C('電池（JST）', 'rect', 'back', 33, -2.5, 0.5)], Note: 'フタに LED・ボタンの窓を「穴」タブで追加すると使いやすくなります' }),
+  P({ Id: 'm5stack-core2', Name: 'M5Stack Core2 / CoreS3（本体ごと）', Category: 'モジュール', W: 54, D: 54, Thick: 0, CornerR: 4, TopHeight: 16, Color: '#333333', Connectors: [C('USB-C', 'usbc', 'left', 27, -7, 0.5)], Note: '本体ごと入れて固定する台座として使えます' }),
+  P({ Id: 'm5stack-atoms3', Name: 'M5Stack ATOM / ATOMS3', Category: 'モジュール', W: 24, D: 24, Thick: 0, CornerR: 2, TopHeight: 10, Color: '#333333', Connectors: [C('USB-C', 'usbc', 'front', 12, -5, 0.5)] }),
   P({ Id: 'proto-7x9', Name: 'ユニバーサル基板 70×90', W: 90, D: 70, TopHeight: 15, BottomHeight: 2.5, Screw: 'M2', Color: '#C8A050', Holes: [H(2, 2, 2), H(88, 2, 2), H(2, 68, 2), H(88, 68, 2)] }),
   P({ Id: 'proto-5x7', Name: 'ユニバーサル基板 50×70', W: 70, D: 50, TopHeight: 15, BottomHeight: 2.5, Screw: 'M2', Color: '#C8A050', Holes: [H(2, 2, 2), H(68, 2, 2), H(2, 48, 2), H(68, 48, 2)] }),
   P({ Id: 'proto-c', Name: 'ユニバーサル基板 Cタイプ 72×47.5', W: 72, D: 47.5, TopHeight: 15, BottomHeight: 2.5, Screw: 'M3', Color: '#C8A050', Holes: [H(4, 4, 3.2), H(68, 4, 3.2), H(4, 43.5, 3.2), H(68, 43.5, 3.2)], Note: '穴位置は手元の基板で確認してください' }),

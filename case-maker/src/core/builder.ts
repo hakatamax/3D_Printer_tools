@@ -95,6 +95,19 @@ export function autoHoles(d: CaseDesign, g = measure(d)): HoleItem[] {
       res.push(h);
     });
   });
+  // かんたん設定: 通気スリット（左右の壁）と配線用の穴（後ろ）
+  const wallMid = g.F + (g.Hs - g.F) / 2;
+  if (d.QuickVent) {
+    for (const face of ['left', 'right']) {
+      const h = makeHole('vent', face, g.Do / 2, wallMid);
+      h.H = Math.max(4, Math.min(14, (g.Hs - g.F) * 0.55)); h.Count = Math.max(2, Math.min(12, Math.floor((g.Do - 2 * g.Ro - 8) / h.Pitch)));
+      h.Label = '通気スリット（かんたん設定）'; h.Auto = true; h.AutoKey = 'q:vent'; res.push(h);
+    }
+  }
+  if (d.QuickCable) {
+    const h = makeHole('cable', 'back', g.Wo / 2, Math.min(g.Hs - 3.5, g.F + 4));
+    h.W = h.H = 6; h.Label = '配線用の穴（かんたん設定）'; h.Auto = true; h.AutoKey = 'q:cable'; res.push(h);
+  }
   return res;
 }
 

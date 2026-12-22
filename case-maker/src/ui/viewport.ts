@@ -67,7 +67,8 @@ export class Viewport {
     if (!box) { box = new THREE.Box3(); for (const c of this.group.children) if ((c as THREE.Mesh).isMesh) { (c as any).geometry.computeBoundingBox(); box.union((c as any).geometry.boundingBox); } }
     if (box.isEmpty()) return;
     const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
-    const dist = r / Math.sin((this.camera.fov * Math.PI) / 360) * 1.05;
+    const vf = (this.camera.fov * Math.PI) / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * this.camera.aspect);
+    const dist = r / Math.sin(Math.min(vf, hf) / 2) * 1.05;
     const dir = new THREE.Vector3(0.55, -0.85, 0.75).normalize();
     this.camera.position.copy(c).addScaledVector(dir, dist);
     this.camera.near = Math.max(0.5, dist / 100); this.camera.far = dist * 20; this.camera.updateProjectionMatrix();

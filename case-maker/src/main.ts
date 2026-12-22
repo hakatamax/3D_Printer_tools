@@ -11,6 +11,15 @@ import { toPart, loadMesh, topOutline } from './core/importer';
 import * as PhotoCore from './core/photo';
 import { Mesh, Frame } from './core/mesh';
 import * as Poly from './core/poly';
+import { ModelDesign, ShapeItem, ShapeType, newModel, newShape, modelFromJson, buildModel, placed } from './core/shapes';
+import { Templates, getTemplate, defaults as tmplDefaults, Template } from './core/templates';
+import { ModelEditor } from './ui/modelEditor';
+import { showTutorial } from './ui/tutorial';
+import { BuiltInParts } from './core/model';
+
+declare const __APP_VERSION__: string;
+const VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
+document.title = `ケースメーカー v${VERSION}（3Dプリント用データ作成）`;
 
 // ---------------- 状態 ----------------
 const SLOT_DEFAULT = ['#3F7FC4', '#F2F2F2', '#E8A33D', '#D04040'];
@@ -19,24 +28,37 @@ let D: CaseDesign = newDesign();
 let R: BuildResult | null = null;
 let Gm: Geometry | null = null;
 let tab = 'box';
+let mode: 'case' | 'model' = 'case';
+let M: ModelDesign = newModel();
+let simple = localStorage.getItem('casemaker.simple') !== '0';
 let refit = true, exploded = false, showBoards = true, section = false;
 let buildTimer = 0;
 
 // ---------------- 画面 ----------------
 const panel = h('div', { id: 'panel' });
 const tabsEl = h('div', { class: 'tabs' });
-const TABS: [string, string][] = [['box', '箱'], ['content', '中身'], ['holes', '穴'], ['lid', 'フタ'], ['text', '文字'], ['extra', 'おまけ']];
+const CASE_TABS: [string, string][] = [['box', '箱'], ['content', '中身'], ['holes', '穴'], ['lid', 'フタ'], ['text', '文字'], ['extra', 'おまけ']];
+const MODEL_TABS: [string, string][] = [['tmpl', 'テンプレート'], ['items', '形の一覧（足す・削る）']];
+const curTabs = () => (mode === 'model' ? MODEL_TABS : CASE_TABS);
 const view3d = h('div', { id: 'view3d' });
 const netCanvas = h('canvas', { id: 'net' });
-const netwrap = h('div', { id: 'netwrap' }, netCanvas);
+const modelCanvas = h('canvas', { id: 'net', style: { display: 'none' } });
+const netwrap = h('div', { id: 'netwrap' }, netCanvas, modelCanvas);
 const viewbar = h('div', { class: 'viewbar' });
 const stage = h('div', { id: 'stage' }, netwrap, view3d);
 const info = h('div', { class: 'info' });
 const slotBox = h('div', { class: 'slots' });
+const simpleChip = h('div', { class: 'chip modechip', onclick: () => setSimple(!simple) });
+function setSimple(v: boolean) {
+  simple = v; localStorage.setItem('casemaker.simple', v ? '1' : '0');
+  if (mode === 'case') { if (!simple && tab === 'easy') tab = 'box'; if (simple) tab = 'easy'; }
+  renderTabs(); showTab(tab);
+}
 const app = h('div', { id: 'app' },
   h('header', {},
-    h('div', { class: 'title' }, '📦 ケースメーカー'),
-    btn('はじめから', () => showStart()), btn('開く', () => openFiles()), btn('保存', () => save()),
+    h('div', { class: 'title' }, '📦 ケースメーカー ', h('span', { class: 'ver' }, 'v' + VERSION)),
+    btn('はじめから', () => showStart()), btn('開く', () => openFiles()), btn('保存', () => save()), btn('📖 使い方', () => showTutorial(tutorialActions)),
+    simpleChip,
     h('div', { class: 'spacer' }), slotBox),
   h('main', {},
     h('div', { id: 'left' }, tabsEl, panel),
@@ -48,6 +70,10 @@ view3d.appendChild(viewbar);
 view3d.appendChild(h('div', { class: 'hint3d' }, 'ドラッグで回転・右ドラッグで移動・ホイールで拡大'));
 const vp = new Viewport(view3d);
 const net = new NetEditor(netCanvas);
+const med = new ModelEditor(modelCanvas);
+med.onSelect = () => renderItemEditor();
+med.onMove = () => { renderItemEditor(); scheduleBuild(true); };
+med.onChange = () => { M.Template = M.Template; changed(); };
 net.onSelect = () => renderSelEditor();
 net.onMove = () => { renderSelEditor(); scheduleBuild(true); };
 net.onChange = () => changed();
@@ -79,28 +105,42 @@ function renderViewbar() {
 
 function renderTabs() {
   tabsEl.innerHTML = '';
-  for (const [k, t] of TABS) tabsEl.appendChild(h('div', { class: 'tab' + (k === tab ? ' on' : ''), onclick: () => showTab(k) }, t));
+  simpleChip.textContent = mode === 'case' ? (simple ? '⚙ 詳細設定を開く' : '✨ かんたん表示に戻す') : '';
+  simpleChip.style.display = mode === 'case' ? '' : 'none';
+  tabsEl.style.display = mode === 'case' && simple ? 'none' : '';
+  for (const [k, t] of curTabs()) tabsEl.appendChild(h('div', { class: 'tab' + (k === tab ? ' on' : ''), onclick: () => showTab(k) }, t));
 }
 function showTab(k: string) {
+  if (mode === 'case' && simple) k = 'easy';
+  if (mode === 'case' && !simple && k === 'easy') k = 'box';
+  if (mode === 'model' && k !== 'tmpl' && k !== 'items') k = M.Template ? 'tmpl' : 'items';
   tab = k; renderTabs(); renderTab();
-  const isNet = k === 'holes' || k === 'text';
+  const isNet = k === 'holes' || k === 'text' || k === 'items';
   stage.classList.toggle('net', isNet);
+  netCanvas.style.display = mode === 'case' ? '' : 'none'; modelCanvas.style.display = mode === 'model' ? '' : 'none';
+  viewbar.style.display = '';
   if (k === 'text' && net.selected && !('Text' in net.selected)) net.selected = null;
   if (k === 'holes' && net.selected && 'Text' in net.selected) net.selected = null;
-  setTimeout(() => { vp.resize(); vp.fit(); net.draw(); }, 0);
+  setTimeout(() => { vp.resize(); vp.fit(); net.draw(); med.draw(); }, 0);
 }
 
 // ---------------- 変更 → 作り直し ----------------
 function changed(rerender = false) {
   if (rerender) renderTab();
   scheduleBuild();
-  try { localStorage.setItem('casemaker.last', JSON.stringify(designToJson(D))); } catch { /* 容量オーバーは無視 */ }
+  try { localStorage.setItem('casemaker.last', JSON.stringify(mode === 'model' ? M : designToJson(D))); } catch { /* 容量オーバーは無視 */ }
 }
 function scheduleBuild(fast = false) {
   clearTimeout(buildTimer);
   buildTimer = window.setTimeout(rebuild, fast ? 60 : 120);
 }
 function rebuild() {
+  if (mode === 'model') {
+    try { R = buildModel(M); } catch (e) { console.error(e); info.innerHTML = ''; info.appendChild(h('span', { class: 'err' }, '形を作れませんでした: ' + (e as Error).message)); return; }
+    updateScene(); med.slotColors = slots; med.set(M); renderInfo();
+    if (tab === 'items') renderItemEditor();
+    return;
+  }
   try {
     Gm = measure(D); R = build(D);
   } catch (e) {
@@ -120,7 +160,7 @@ function fitsBed(r: BuildResult) {
 function renderInfo() {
   if (!R) return;
   info.innerHTML = '';
-  info.appendChild(h('div', {}, h('b', {}, `外形 ${fmt(R.OuterW)} × ${fmt(R.OuterD)} × 高さ ${fmt(R.TotalH)} mm`), `（本体 ${fmt(R.BodyH)}${R.LidH > 0 ? ` / フタ ${fmt(R.LidH)}` : ''}）`));
+  info.appendChild(h('div', {}, h('b', {}, `外形 ${fmt(R.OuterW)} × ${fmt(R.OuterD)} × 高さ ${fmt(R.TotalH)} mm`), mode === 'model' ? '' : `（本体 ${fmt(R.BodyH)}${R.LidH > 0 ? ` / フタ ${fmt(R.LidH)}` : ''}）`));
   const big = Math.max(R.OuterW, R.OuterD) > BED || R.TotalH > BED;
   const fits = !big && fitsBed(R);
   info.appendChild(h('div', { class: big ? 'err' : fits ? 'ok' : 'warn' }, big ? '✗ 造形エリア（256mm）を超えています' : fits ? '✓ 1枚のプレートに収まります（256×256mm）' : '△ 本体とフタは別々に印刷してください'));
@@ -139,7 +179,12 @@ function updateScene() {
     if (p.Group === 'lid' && !p.IsText && D.LidColor === D.BodyColor) col = shade(col, 0.88);
     items.push({ mesh: p.Mesh, color: col, dz: p.Group === 'lid' ? ex : 0 });
   }
-  if (showBoards)
+  if (mode === 'model' && tab === 'items')
+    for (const s of M.Items.filter(x => x.Op === 'cut')) {
+      const m = new Mesh(); m.prism(placed(s, s.Type === 'sphere' ? s.H / 2 : 0), Frame.xy(), s.Z, s.Z + s.H);
+      items.push({ mesh: m, color: '#EF4444', opacity: 0.25 });
+    }
+  if (showBoards && mode === 'case')
     for (const b of R.Boards) {
       const m = new Mesh(); m.prism(b.Region, Frame.xy(), b.Z0, b.Z1 > b.Z0 + 0.05 ? b.Z1 : b.Z0 + Math.max(1, b.TopHeight));
       items.push({ mesh: m, color: b.Color || '#2C8A4A' });
@@ -152,9 +197,131 @@ function updateScene() {
 const faceItems = (): [string, string][] => Faces.filter(f => !Gm || Gm.Rect || f === 'bottom' || f === 'lid').map(f => [f, faceName(f)]);
 function renderTab() {
   panel.innerHTML = '';
-  const f = ({ box: boxTab, content: contentTab, holes: holesTab, lid: lidTab, text: textTab, extra: extraTab } as any)[tab] || boxTab;
+  const f = ({ easy: easyTab, box: boxTab, content: contentTab, holes: holesTab, lid: lidTab, text: textTab, extra: extraTab, tmpl: tmplTab, items: itemsTab } as any)[tab] || boxTab;
   panel.appendChild(f());
   if (tab === 'holes' || tab === 'text') renderSelEditor();
+}
+
+// ---- かんたん表示（ケース） ----
+function easyTab() {
+  const p = h('div', {});
+  const main = D.Contents.map(c => getPart(c.PartId)).filter(Boolean) as PartDef[];
+  p.appendChild(card(
+    bold(main.length ? '中に入れるもの' : '箱の大きさ'),
+    main.length ? h('div', {}, ...main.map(pt => h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', margin: '4px 0' } }, partThumb(pt, 70, 46), h('div', {}, h('div', { style: { fontWeight: '700' } }, pt.Name), small(`${pt.W}×${pt.D} mm`)))))
+      : cols(labeledNum('幅', D.InnerW, v => { D.InnerW = v; refit = true; changed(); }, 5, 250, 1), labeledNum('奥行', D.InnerD, v => { D.InnerD = v; refit = true; changed(); }, 5, 250, 1), labeledNum('高さ', D.InnerH, v => { D.InnerH = v; refit = true; changed(); }, 2, 250, 1)),
+    row(btn(main.length ? 'マイコンを変える' : '＋ マイコン・部品を入れる', () => partPicker(pt => { D.Contents = []; addPart(pt); D.Name = pt.Name.split('（')[0].split(' / ')[0] + ' ケース'; changed(true); }, () => partEditor(null, pp => addPart(pp))), 'small'),
+      main.length ? btn('＋ もう1つ入れる', () => partPicker(addPart, () => {}), 'small') : null)));
+  p.appendChild(labeledSelect('フタ', [['screw', 'ねじ止め（四隅にネジ）'], ['snap', 'はめ込み（パチッと留まる）'], ['slide', 'スライド（横から差し込む）'], ['none', 'フタなし（トレイ）']], D.LidType, v => { D.LidType = v; refit = true; changed(true); }));
+  p.appendChild(label('色（CANVAS のスロット）'));
+  p.appendChild(cols(h('div', {}, small('本体'), slotPicker(D.BodyColor, v => { D.BodyColor = v; changed(); })), D.LidType !== 'none' ? h('div', {}, small('フタ'), slotPicker(D.LidColor, v => { D.LidColor = v; changed(); })) : null));
+  const lidText = D.Texts.find(t => t.Face === 'lid');
+  p.appendChild(h('label', { class: 'field' }, label('フタの文字（空にすると文字なし）'), text(lidText?.Text || '', v => {
+    const t = D.Texts.find(x => x.Face === 'lid');
+    if (!v.trim()) { if (t) D.Texts.splice(D.Texts.indexOf(t), 1); }
+    else if (t) t.Text = v; else D.Texts.push(newText({ Face: 'lid', Text: v, Size: Math.max(4, Math.min(10, D.InnerD / 4)), Color: D.LidColor === 2 ? 1 : 2 }));
+    changed(true);
+  })));
+  p.appendChild(label('穴（自動）'));
+  p.appendChild(check('通気スリット（左右の壁）', D.QuickVent, v => { D.QuickVent = v; changed(); }));
+  p.appendChild(check('配線用の穴（後ろの壁・φ6）', D.QuickCable, v => { D.QuickCable = v; changed(); }));
+  if (main.some(pt => pt.Connectors.length)) p.appendChild(small('コネクタ（USB など）の穴は、選んだマイコンに合わせて自動であいています。'));
+  p.appendChild(card(bold('つぎは'), small('右下の「3MF（色分け）書き出し」で保存し、ElegooSlicer で開いて印刷できます。'),
+    small('穴を足す・位置を細かく変える・仕切りや足を付けるなどは、上の「⚙ 詳細設定を開く」から。'), btn('📖 設計のしかたを見る', () => showTutorial(tutorialActions), 'small')));
+  return p;
+}
+
+// ---- 一般の形: テンプレート ----
+function tmplTab() {
+  const p = h('div', {});
+  p.appendChild(h('label', { class: 'field' }, label('名前（書き出すファイル名）'), text(M.Name, v => { M.Name = v; changed(); })));
+  const t = M.Template ? getTemplate(M.Template.Key) : null;
+  if (!t) {
+    p.appendChild(card(small('テンプレートを使っていません。「形の一覧」で形を足したり削ったりして作ります。'), btn('テンプレートから選ぶ', () => showStart('model'), 'small')));
+    return p;
+  }
+  const prm = M.Template!.Params;
+  p.appendChild(card(h('div', { style: { fontSize: '16px', fontWeight: '700' } }, `${t.Icon} ${t.Name}`), small(t.Desc)));
+  const apply = () => { regenTemplate(); changed(); };
+  for (const q of t.Params) {
+    if (q.type === 'num') p.appendChild(labeledNum(q.label, prm[q.key], v => { prm[q.key] = v; apply(); }, q.min, q.max, q.step, q.step && q.step >= 1 ? 0 : 2));
+    else if (q.type === 'text') p.appendChild(h('label', { class: 'field' }, label(q.label), text(prm[q.key], v => { prm[q.key] = v; apply(); }, true)));
+    else if (q.type === 'select') p.appendChild(labeledSelect(q.label, q.options!, prm[q.key], v => { prm[q.key] = v; apply(); }));
+    else p.appendChild(check(q.label, !!prm[q.key], v => { prm[q.key] = v; apply(); }));
+    if (q.hint) p.appendChild(small(q.hint));
+  }
+  if (t.Params.some(q => q.key === 'tcolor') || true) {
+    p.appendChild(label('本体の色（CANVAS のスロット）'));
+    p.appendChild(slotPicker(prm.__color || 1, v => { prm.__color = v; apply(); }));
+  }
+  p.appendChild(card(small('さらに形を足したり、穴をあけたりしたいときは「形の一覧」へ。テンプレートの数値を変えても、自分で足した形はそのまま残ります。'), btn('形の一覧へ →', () => showTab('items'), 'small')));
+  return p;
+}
+function regenTemplate() {
+  const t = M.Template ? getTemplate(M.Template.Key) : null; if (!t) return;
+  const gen = t.build(M.Template!.Params);
+  const col = M.Template!.Params.__color || 1;
+  for (const g of gen) if (g.Op === 'add' && g.Color === 1) g.Color = col;
+  const firstUser = M.Items.findIndex(i => !i.Template);
+  M.Items = [...gen, ...M.Items.filter(i => !i.Template)];
+  if (med.selected && med.selected.Template) med.selected = null;
+  void firstUser;
+}
+function startTemplate(t: Template) {
+  const m = newModel(t.Name); m.Template = { Key: t.Key, Params: { ...tmplDefaults(t) } };
+  M = m; regenTemplate(); loadModel(m);
+}
+
+// ---- 一般の形: 一覧と自由編集 ----
+const SHAPE_BUTTONS: [ShapeType, string][] = [['box', '□ 箱'], ['cylinder', '○ 円柱'], ['tube', '◎ 筒'], ['sphere', '● 球'], ['cone', '▲ 円すい'], ['polygon', '⬡ 多角形'], ['star', '★ 星'], ['text', 'A 文字'], ['gear', '⚙ 歯車']];
+function addShape(type: ShapeType, op: 'add' | 'cut' = 'add') {
+  const sel = med.selected;
+  const s = newShape({ Type: type, Op: op });
+  if (op === 'cut') { s.Name = '穴（' + s.Name + '）'; if (type === 'cylinder') { s.W = s.D = 5; } s.Z = -1; s.H = Math.max(12, R ? R.TotalH + 2 : 12); }
+  if (sel) { s.X = sel.X; s.Y = sel.Y; if (op === 'add') s.Z = sel.Z + sel.H; }
+  M.Items.push(s); med.selected = s; changed(true);
+}
+function itemsTab() {
+  const p = h('div', {});
+  p.appendChild(small('形を「足す」と出っ張り、「削る」と穴やへこみになります。リストの上から順に組み立て、削る形はそれより上の形だけを削ります。右の図でドラッグして動かせます。'));
+  p.appendChild(label('形を足す'));
+  p.appendChild(h('div', { class: 'kinds' }, ...SHAPE_BUTTONS.map(([t, n]) => btn(n, () => addShape(t)))));
+  p.appendChild(label('削る（穴・へこみ）'));
+  p.appendChild(h('div', { class: 'kinds' }, btn('○ 丸穴', () => addShape('cylinder', 'cut')), btn('□ 角穴', () => addShape('box', 'cut')), btn('▼ 皿ネジの皿', () => { addShape('cone', 'cut'); const s = med.selected!; s.W = s.D = 3.4; s.R = 7; s.H = 1.8; s.Z = Math.max(0, (R?.TotalH || 3) - 1.8); changed(true); }), btn('A 文字を彫る', () => { addShape('text', 'cut'); const s = med.selected!; s.Z = Math.max(0, (R?.TotalH || 2) - 0.8); s.H = 1; changed(true); })));
+  p.appendChild(label(`形の一覧（${M.Items.length}）`));
+  const list = h('div', { class: 'itemlist' });
+  M.Items.forEach((it, i) => list.appendChild(h('div', { class: 'item' + (it === med.selected ? ' sel' : ''), onclick: () => { med.selected = it; med.draw(); renderTab(); } },
+    h('span', { class: 'dot', style: { background: it.Op === 'cut' ? 'transparent' : slots[it.Color - 1], borderColor: it.Op === 'cut' ? '#DC2626' : '#0003' } }),
+    h('span', { class: 'nm' }, (it.Op === 'cut' ? '削る: ' : '') + (it.Name || it.Type) + (it.Template ? '（テンプレート）' : '')),
+    h('span', { class: 'mini' }, btn('↑', () => { if (i > 0) { [M.Items[i - 1], M.Items[i]] = [M.Items[i], M.Items[i - 1]]; changed(true); } }, 'small'), btn('↓', () => { if (i < M.Items.length - 1) { [M.Items[i + 1], M.Items[i]] = [M.Items[i], M.Items[i + 1]]; changed(true); } }, 'small')))));
+  p.appendChild(list);
+  p.appendChild(h('div', { id: 'sel' }));
+  return p;
+}
+function renderItemEditor() {
+  const host = panel.querySelector('#sel'); if (!host || mode !== 'model') return;
+  host.innerHTML = '';
+  const s = med.selected;
+  [...panel.querySelectorAll('.itemlist .item')].forEach((el, i) => el.classList.toggle('sel', M.Items[i] === s));
+  if (!s) { host.appendChild(card(small('形を選ぶと、ここで大きさや位置を変えられます。'))); return; }
+  const ch = () => { if (s.Template) { s.Template = false; } changed(); med.draw(); };
+  const c = card(
+    h('label', { class: 'field' }, label('名前'), text(s.Name, v => { s.Name = v; ch(); renderTab(); })),
+    s.Template ? small('テンプレートが作った形です。ここで変えると、自分の形として残ります（テンプレートの数値を変えても上書きされません）。') : null,
+    cols(labeledSelect('足す／削る', [['add', '足す'], ['cut', '削る']], s.Op, v => { s.Op = v; ch(); renderTab(); }),
+      labeledSelect('形', [['box', '箱'], ['cylinder', '円柱'], ['tube', '筒'], ['sphere', '球'], ['cone', '円すい'], ['polygon', '多角形'], ['star', '星'], ['text', '文字'], ['gear', '歯車'], ['outline', '輪郭（取り込み）']], s.Type, v => { s.Type = v; ch(); renderItemEditor(); })),
+    s.Type === 'text' ? h('label', { class: 'field' }, label('文字'), text(s.Text || '', v => { s.Text = v; ch(); }, true)) : null,
+    s.Type === 'text' ? cols(labeledNum('文字の大きさ', s.W, v => { s.W = s.D = v; ch(); }, 1, 200, 0.5), labeledSelect('フォント', [['', '標準（ゴシック）'], ['Yu Mincho', '明朝体'], ['Meiryo', 'メイリオ'], ['Arial Black', 'Arial Black'], ['Impact', 'Impact']], s.Font || '', v => { s.Font = v; ch(); }), h('div', { class: 'field' }, label('太さ'), check('太字', s.Bold !== false, v => { s.Bold = v; ch(); })))
+      : s.Type === 'gear' ? cols(labeledNum('モジュール', s.W, v => { s.W = s.D = v; ch(); }, 0.3, 5, 0.1), labeledNum('歯数', s.Sides, v => { s.Sides = Math.round(v); ch(); }, 6, 150, 1, 0))
+      : cols(labeledNum(s.Type === 'cylinder' || s.Type === 'sphere' || s.Type === 'cone' || s.Type === 'tube' ? '直径（横）' : '幅', s.W, v => { s.W = v; ch(); }, 0.2, 256, 0.5), labeledNum(s.Type === 'cylinder' || s.Type === 'sphere' || s.Type === 'cone' || s.Type === 'tube' ? '直径（縦）' : '奥行', s.D, v => { s.D = v; ch(); }, 0.2, 256, 0.5)),
+    cols(labeledNum('高さ（厚さ）', s.H, v => { s.H = v; ch(); }, 0.1, 256, 0.5), labeledNum('床からの位置 Z', s.Z, v => { s.Z = v; ch(); }, -50, 256, 0.5), labeledNum('回転 (°)', s.Rot, v => { s.Rot = v; ch(); }, -360, 360, 15, 0)),
+    cols(labeledNum('位置 X', s.X, v => { s.X = v; ch(); }, -256, 256, 0.5), labeledNum('位置 Y', s.Y, v => { s.Y = v; ch(); }, -256, 256, 0.5),
+      s.Type === 'box' ? labeledNum('角の丸み', s.R, v => { s.R = v; ch(); }, 0, 100, 0.5) : s.Type === 'cone' ? labeledNum('上の直径', s.R, v => { s.R = v; ch(); }, 0, 256, 0.5) : s.Type === 'tube' ? labeledNum('内径', s.R, v => { s.R = v; ch(); }, 0, 256, 0.5) : (s.Type === 'polygon' || s.Type === 'star') ? labeledNum('角の数', s.Sides, v => { s.Sides = Math.round(v); ch(); }, 3, 60, 1, 0) : null),
+    s.Op === 'add' ? h('div', {}, label('色（CANVAS のスロット）'), slotPicker(s.Color, v => { s.Color = v; ch(); renderTab(); })) : null,
+    row(btn('床に置く', () => { s.Z = 0; ch(); renderItemEditor(); }, 'small'), btn('中心へ', () => { s.X = 0; s.Y = 0; ch(); renderItemEditor(); }, 'small'),
+      btn('複製', () => { const c2 = { ...s, Id: newShape({ Type: s.Type }).Id, X: s.X + 5, Y: s.Y + 5, Template: false, Points: s.Points ? s.Points.slice() : undefined }; M.Items.push(c2); med.selected = c2; changed(true); }, 'small'),
+      btn('削除', () => { M.Items.splice(M.Items.indexOf(s), 1); med.selected = null; changed(true); }, 'small danger')));
+  host.appendChild(c);
 }
 
 function boxTab() {
@@ -237,7 +404,9 @@ function renderSelEditor() {
     if (!sel || !('Kind' in sel)) { host.appendChild(card(small('穴を選ぶと、ここで大きさや位置を細かく変えられます。'))); return; }
     const s = sel as HoleItem;
     const c = card(bold(`${faceName(s.Face)}の面: ${s.Label || holeKind(s.Kind).Name}`));
-    if (s.Auto) {
+    if (s.Auto && s.AutoKey?.startsWith('q:')) {
+      c.append(small('「かんたん設定」で付けた穴です。'), btn('この穴をやめる', () => { if (s.AutoKey === 'q:vent') D.QuickVent = false; else D.QuickCable = false; net.selected = null; changed(); renderSelEditor(); }, 'small danger'));
+    } else if (s.Auto) {
       c.append(small('部品のコネクタから自動であけた穴です。位置は部品に合わせて決まります。'), small(`中心 ${fmt(s.U)}, ${fmt(s.V)} mm / 大きさ ${fmt(s.W)} × ${fmt(s.H)} mm`),
         row(btn('手動の穴にする', () => { const [ci, k] = s.AutoKey!.split(':'); D.Contents[+ci].DisabledConnectors.push(k); const cp: HoleItem = { Face: s.Face, Kind: s.Kind, U: s.U, V: s.V, W: s.W, H: s.H, Shape: s.Shape, Rotation: s.Rotation, Count: s.Count, Pitch: s.Pitch, Label: s.Label }; D.Holes.push(cp); net.selected = cp; changed(); renderSelEditor(); }, 'small'),
           btn('この穴をなくす', () => { const [ci, k] = s.AutoKey!.split(':'); D.Contents[+ci].DisabledConnectors.push(k); net.selected = null; changed(); renderSelEditor(); }, 'small danger')));
@@ -339,7 +508,8 @@ async function importModel(f: File) {
 }
 
 // ---------------- ファイル ----------------
-function loadDesign(d: CaseDesign) { D = d; net.selected = null; refit = true; renderTab(); changed(); }
+function loadDesign(d: CaseDesign) { mode = 'case'; D = d; net.selected = null; refit = true; showTab(simple ? 'easy' : 'box'); changed(); }
+function loadModel(m: ModelDesign) { mode = 'model'; M = m; med.selected = null; refit = true; showTab(m.Template ? 'tmpl' : 'items'); changed(); }
 async function openFiles(files?: File[]) {
   files = files || await pickFiles('.casemk,.json,.stl,.3mf,image/*', true);
   const imgs = files.filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name));
@@ -348,6 +518,7 @@ async function openFiles(files?: File[]) {
     if (/\.(casemk|json)$/i.test(f.name)) {
       try {
         const o = JSON.parse(await f.text());
+        if ((o.Design || o).Kind === 'model') { loadModel(modelFromJson(o.Design || o)); closeStart(); continue; }
         const d = designFromJson(o.Design || o);
         for (const p of (o.Parts || []) as PartDef[]) if (!getPart(p.Id)) saveUserPart({ ...p });
         loadDesign(d); closeStart();
@@ -355,8 +526,9 @@ async function openFiles(files?: File[]) {
     } else if (/\.(stl|3mf)$/i.test(f.name)) { closeStart(); importModel(f); }
   }
 }
-const safeName = () => (D.Name || 'case').replace(/[\\/:*?"<>|]/g, '_');
+const safeName = () => ((mode === 'model' ? M.Name : D.Name) || 'case').replace(/[\\/:*?"<>|]/g, '_');
 function save() {
+  if (mode === 'model') { download(safeName() + '.casemk', JSON.stringify({ Design: M }, null, 2), 'application/json'); return; }
   const parts = D.Contents.map(c => getPart(c.PartId)).filter(p => p && !p.BuiltIn);
   download(safeName() + '.casemk', JSON.stringify({ Design: designToJson(D), Parts: parts }, null, 2), 'application/json');
 }
@@ -368,8 +540,9 @@ function exportStl() {
 }
 function export3mf() {
   if (!R) return;
-  download(safeName() + '.3mf', threeMf(R, D.Name || 'Case'), 'model/3mf');
+  download(safeName() + '.3mf', threeMf(R, (mode === 'model' ? M.Name : D.Name) || 'Case'), 'model/3mf');
   toast('3MF を書き出しました。ElegooSlicer で開くと、部品ごとにフィラメントの番号が付いています。');
+  if (R.Warnings.length && mode === 'model') toast(R.Warnings[0]);
 }
 
 // ---------------- はじめの画面 ----------------
@@ -386,20 +559,42 @@ function demo(name: string) {
   }
   return d;
 }
-function showStart() {
-  const course = (ico: string, t: string, d: string, f: () => void) => h('div', { class: 'course', onclick: () => { closeStart(); f(); } }, h('div', { class: 'ico' }, ico), h('div', { class: 't' }, t), small(d));
+const QUICK_BOARDS = ['rpi-zero2w', 'rpi-pico', 'rpi-5', 'rpi-4b', 'arduino-uno', 'arduino-uno-r4', 'arduino-nano', 'arduino-mega', 'esp32-devkitc', 'esp32-s3-devkitc', 'esp32-c3-supermini', 'xiao', 'esp32-cam', 'd1-mini', 'rp2040-zero', 'microbit-v2'];
+function quickCase(pt: PartDef) {
+  const d = newDesign(); d.Name = pt.Name.split('（')[0].split(' / ')[0] + ' ケース';
+  d.LidType = pt.Thick > 0 && pt.W >= 40 ? 'screw' : 'snap';
+  const c = newContent({ PartId: pt.Id, Standoff: defaultStandoff(pt), Fastener: pt.Holes.length ? 'tap' : 'none' });
+  d.Contents.push(c); fitToContents(d); if (d.LidType === 'snap') d.Wall = Math.max(d.Wall, 1.6);
+  if (!simple) setSimple(true);
+  loadDesign(d);
+}
+const tutorialActions = {
+  quickCase: () => { closeStart(); const pt = getPart('rpi-zero2w'); if (pt) quickCase(pt); },
+  template: (k: string) => { closeStart(); const t = getTemplate(k); if (t) startTemplate(t); },
+  blank: () => { closeStart(); loadModel(Object.assign(newModel('自由な形'), { Items: [newShape({ Type: 'box', W: 40, D: 30, H: 6, R: 3 })] })); },
+  detail: () => setSimple(false),
+  showTab: (k: string) => showTab(k),
+};
+function showStart(focus: 'case' | 'model' | null = null) {
+  closeStart();
+  const boards = QUICK_BOARDS.map(id => BuiltInParts.find(p => p.Id === id)).filter(Boolean) as PartDef[];
+  const tile = (thumb: Node, t: string, sub: string, f: () => void) => h('div', { class: 'tile', onclick: () => { closeStart(); f(); } }, thumb, h('div', { class: 't' }, t), sub ? small(sub) : null);
   const last = localStorage.getItem('casemaker.last');
+  const sec = (title: string, desc: string, ...k: Node[]) => h('div', { class: 'startsec' }, h('div', { class: 'sectitle' }, title), small(desc), ...k);
+  const caseSec = sec('🔌 電子工作のケース', 'マイコンを選ぶだけでケースができます（支柱・USB などの穴は自動）。',
+    h('div', { class: 'tiles' }, ...boards.map(pt => tile(partThumb(pt, 72, 46), pt.Name.split('（')[0].replace('Raspberry Pi', 'Pi').replace('Model ', ''), `${pt.W}×${pt.D}`, () => quickCase(pt))),
+      tile(h('div', { class: 'ico' }, '🧩'), 'ほかの部品・自分の部品', '', () => { loadDesign(newDesign()); setSimple(true); partPicker(pt => { D.Contents = []; addPart(pt); D.Name = pt.Name.split('（')[0] + ' ケース'; changed(true); }, () => partEditor(null, pp => addPart(pp))); }),
+      tile(h('div', { class: 'ico' }, '📐'), '空の箱（大きさを入れる）', '', () => loadDesign(newDesign()))));
+  const modelSec = sec('🧊 いろいろな形', 'テンプレートを選んで数値を変えるだけ。あとから形を足したり削ったりもできます。',
+    h('div', { class: 'tiles' }, ...Templates.map(t => tile(h('div', { class: 'ico' }, t.Icon), t.Name, '', () => startTemplate(t))),
+      tile(h('div', { class: 'ico' }, '✏'), '白紙から自由に作る', '', () => tutorialActions.blank())));
   const body = h('div', {},
-    h('div', { class: 'start' },
-      course('📐', 'ゼロから作る', '大きさを入れて箱を作ります。小物入れや汎用ケースに', () => { loadDesign(newDesign()); showTab('box'); }),
-      course('🧩', '部品ライブラリから', 'Pi Zero や Arduino などを選ぶと、実寸の支柱とコネクタ穴つきで箱ができます', () => { loadDesign(newDesign()); showTab('content'); partPicker(addPart, () => partEditor(null, pp => addPart(pp))); }),
-      course('📷', '写真から', 'A4 の紙の上に置いて撮った写真（複数枚OK）から形・ネジ穴・コネクタ位置を取ります', () => { loadDesign(newDesign()); openPhoto(); }),
-      course('📂', 'ファイルから', '保存したケース（.casemk）や、部品の STL / 3MF を取り込みます', () => openFiles())),
-    small('あとから「中身」タブで部品を足したり、写真やファイルから取り込んだりもできます。ファイルや写真はこの画面にドラッグ＆ドロップしても開けます。'),
-    row(label('見本:'), btn('Pi Zero ケース', () => { closeStart(); loadDesign(demo('pizero')); }, 'small'), btn('小物入れ', () => { closeStart(); loadDesign(demo('slide')); }, 'small'),
-      last ? btn('前回の続き', () => { closeStart(); try { loadDesign(designFromJson(JSON.parse(last))); } catch { /* */ } }, 'small') : null));
-  startModal = modal('どこから始めますか？', body);
-  (startModal as any).box.style.width = 'min(720px, 96vw)';
+    focus === 'model' ? modelSec : caseSec, focus === 'model' ? caseSec : modelSec,
+    sec('📷 そのほか', '', row(btn('📷 写真から形を取る', () => { closeStart(); loadDesign(newDesign()); openPhoto(); }), btn('📂 ファイルを開く（.casemk / STL / 3MF）', () => openFiles()),
+      last ? btn('↩ 前回の続き', () => { closeStart(); try { const o = JSON.parse(last); if (o.Kind === 'model') loadModel(modelFromJson(o)); else loadDesign(designFromJson(o)); } catch { /* */ } }) : null,
+      btn('📖 使い方（チュートリアル）', () => { closeStart(); showTutorial(tutorialActions); }))));
+  startModal = modal('何を作りますか？', body);
+  (startModal as any).box.style.width = 'min(980px, 97vw)';
 }
 
 // ---------------- ドラッグ＆ドロップ ----------------
@@ -419,7 +614,16 @@ window.addEventListener('drop', e => {
 // ---------------- 起動 ----------------
 renderSlots(); renderViewbar(); renderTabs();
 const q = new URLSearchParams(location.hash.slice(1));
-if (q.get('demo')) { loadDesign(demo(q.get('demo')!)); showTab(q.get('tab') || 'box'); if (q.get('open') === 'parts') partPicker(addPart, () => {}); if (q.get('open') === 'editor') partEditor(getPart('rpi-zero2w')!, () => {}); if (q.get('open') === 'photo') openPhoto(); if (q.get('explode')) { exploded = true; renderViewbar(); } }
-else { loadDesign(newDesign()); showTab('box'); showStart(); }
+if (q.get('simple')) simple = q.get('simple') === '1';
+if (q.get('demo')) {
+  if (q.get('demo') === 'quick') quickCase(getPart(q.get('board') || 'rpi-zero2w')!);
+  else { loadDesign(demo(q.get('demo')!)); }
+  if (q.get('tab')) { if (q.get('simple') !== '1') { simple = false; } showTab(q.get('tab')!); }
+  if (q.get('open') === 'parts') partPicker(addPart, () => {}); if (q.get('open') === 'editor') partEditor(getPart('rpi-zero2w')!, () => {}); if (q.get('open') === 'photo') openPhoto(); if (q.get('explode')) { exploded = true; renderViewbar(); }
+} else if (q.get('tmpl')) { startTemplate(getTemplate(q.get('tmpl')!)!); if (q.get('tab')) showTab(q.get('tab')!); }
+else if (q.get('start')) { loadDesign(newDesign()); showStart(); }
+else if (q.get('tutorial')) { loadDesign(newDesign()); showTutorial(tutorialActions, +q.get('tutorial')! - 1); }
+else { loadDesign(newDesign()); showStart(); }
+renderTabs();
 // テスト・デバッグ用
-(window as any).casemaker = { get D() { return D; }, get R() { return R; }, loadDesign, openPhoto, showTab, net, vp, rebuild, threeMf, toPart, loadMesh, topOutline, PhotoCore, demo, applyShapeChoice };
+(window as any).casemaker = { get D() { return D; }, get M() { return M; }, get R() { return R; }, loadDesign, loadModel, openPhoto, showTab, net, med, vp, rebuild, threeMf, toPart, loadMesh, topOutline, PhotoCore, demo, applyShapeChoice, startTemplate, quickCase, buildModel, getPart, Templates, getTemplate, save, get mode() { return mode; } };
